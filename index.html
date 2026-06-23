@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Камень, Ножницы, Бумага с ИИ</title>
+    
+    <!-- Подключение TensorFlow.js и библиотеки Teachable Machine -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8/dist/teachablemachine-image.min.js"></script>
+
+    <style>
+        /* --- Базовые стили и темная тема --- */
+        :root {
+            --bg-color: #121212;
+            --surface-color: #1e1e1e;
+            --text-primary: #e0e0e0;
+            --text-secondary: #a0a0a0;
+            --accent-color: #bb86fc;
+            --win-color: #ffd700;
+        }
+
+        body {
+            background-color: var(--bg-color);
+            color: var(--text-primary);
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+        }
+
+        .game-container {
+            text-align: center;
+            width: 90%;
+            max-width: 800px;
+            background-color: var(--surface-color);
+            padding: 30px;
+            border-radius: 20px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+        }
+
+        h1 {
+            margin: 0 0 10px 0;
+            color: var(--accent-color);
+            font-size: 2.5rem;
+        }
+
+        .instructions {
+            color: var(--text-secondary);
+            margin-bottom: 20px;
+            font-size: 1.1rem;
+        }
+
+        /* --- Камера --- */
+        .webcam-wrapper {
+            position: relative;
+            width: 180px;
+            height: 180px;
+            margin: 0 auto 20px;
+            border-radius: 50%;
+            overflow: hidden;
+            border: 4px solid var(--accent-color);
+            background-color: #000;
+        }
+
+        /* Стили для canvas, который создает Teachable Machine */
+        #webcam-container canvas {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        /* --- Игровая зона --- */
+        .game-area {
+            display: flex;
+            justify-content: space-around;
+            align-items: center;
+            margin: 20px 0;
+        }
+
+        .player-area, .computer-area {
+            flex: 1;
+        }
+
+        .player-area h2, .computer-area h2 {
+            margin: 0 0 10px 0;
+            font-size: 1.5rem;
+            color: var(--text-secondary);
+        }
+
+        .emoji {
+            font-size: 100px;
+            line-height: 1;
+            transition: transform 0.3s ease;
+        }
+
+        .vs {
+            font-size: 2.5rem;
+            font-weight: bold;
+            color: var(--accent-color);
+            padding: 0 20px;
+        }
+
+        /* --- Статус и Счет --- */
+        .result-text {
+            font-size: 1.8rem;
+            font-weight: bold;
+            height: 50px;
+            margin: 10px 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .scoreboard {
+            font-size: 1.4rem;
+            margin: 20px 0;
+            display: flex;
+            justify-content: center;
+            gap: 50px;
+            background: rgba(255,255,255,0.05);
+            padding: 15px;
+            border-radius: 10px;
+        }
+
+        .timer {
+            font-size: 1.2rem;
+            color: var(--text-secondary);
+            margin-top: 15px;
+        }
+
+        /* --- Анимации --- */
+        /* Анимация победы (пульсация и свечение) */
+        @keyframes win-animation {
+            0% { transform: scale(1); text-shadow: 0 0 0px var(--win-color); }
+            50% { transform: scale(1.3); text-shadow: 0 0 40px var(--win-color); color: var(--win-color); }
+            100% { transform: scale(1); text-shadow: 0 0 0px var(--win-color); }
+        }
+
+        .win-effect {
+            animation: win-animation 1.2s ease-in-out;
+        }
+
+        /* Анимация загрузки */
+        @keyframes pulse {
+            0% { opacity: 0.6; }
+            50% { opacity: 1; }
+            100% { opacity: 0.6; }
+        }
+        .loading {
+            animation: pulse 1.5s infinite;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="game-container">
+        <h1>Камень, Ножницы, Бумага</h1>
+        <p class="instructions">Покажите жест в камеру: ✊ Камень, ✌️ Ножницы, ✋ Бумага</p>
+        
+        <!-- Контейнер для веб-камеры -->
+        <div class="webcam-wrapper">
+            <div id="webcam-container"></div>
+        </div>
+
+        <!-- Зона отображения выбора игрока и компьютера -->
+        <div class="game-area">
+            <div class="player-area">
+                <h2>Вы</h2>
+                <div id="player-gesture" class="emoji">❓</div>
+            </div>
+            <div class="vs">VS</div>
+            <div class="computer-area">
+                <h2>Компьютер</h2>
+                <div id="computer-gesture" class="emoji">❓</div>
+            </div>
+        </div>
+
+        <!-- Результат раунда -->
+        <div id="result" class="result-text loading">Инициализация камеры и модели...</div>
+
+        <!-- Табло счета -->
+        <div class="scoreboard">
+            <span>Игрок: <strong id="player-score">0</strong></span>
+            <span>Компьютер: <strong id="computer-score">0</strong></span>
+        </div>
+
+        <!-- Таймер обратного отсчета -->
+        <div id="timer" class="timer">Ожидание запуска...</div>
+    </div>
+
+    <script>
+        // URL вашей модели Teachable Machine
+        const MODEL_URL = "https://teachablemachine.withgoogle.com/models/AbLKCSsMm/";
+        
+        let model, webcam;
+        let playerScore = 0;
+        let computerScore = 0;
+        let countdown = 3;
+        let isProcessing = false; // Флаг предотвращения наложений раундов
+
+        // Словарь эмодзи для классов модели (приведен к нижнему регистру)
+        const gestureEmojis = {
+            'камень': '✊',
+            'ножницы': '✌️',
+            'бумага': '✋',
+            'пусто': '❓'
+        };
+
+        // Инициализация модели и веб-камеры
+        async function init() {
+            try {
+                const modelURL = MODEL_URL + "model.json";
+                const metadataURL = MODEL_URL + "metadata.json";
+
+                // Загрузка модели и метаданных
+                model = await tmImage.load(modelURL, metadataURL);
+                
+                // Настройка веб-камеры (ширина, высота, зеркальное отображение)
+                webcam = new tmImage.Webcam(200, 200, true); 
+                await webcam.setup(); // Запрос разрешения у пользователя
+                await webcam.play(); // Запуск видеопотока
+                
+                // Добавление canvas камеры в DOM
+                document.getElementById('webcam-container').appendChild(webcam.canvas);
+                
+                // Запуск цикла отрисовки видео
+                window.requestAnimationFrame(loop);
+                
+                // Запуск игрового цикла
+                startGameLoop();
+                
+            } catch (error) {
+                console.error("Ошибка инициализации:", error);
+                document.getElementById('result').innerText = "Ошибка! Разрешите доступ к камере и обновите страницу.";
+                document.getElementById('result').classList.remove('loading');
+            }
+        }
+
+        // Цикл обновления изображения с камеры (нужен только для рендера видео на canvas)
+        function loop() {
+            webcam.update();
+            window.requestAnimationFrame(loop);
+        }
+
+        // Запуск таймера и игрового цикла
+        function startGameLoop() {
+            document.getElementById('result').classList.remove('loading');
+            document.getElementById('result').innerText = "Приготовьтесь...";
+            
+            // Интервал срабатывает каждую секунду
+            setInterval(async () => {
+                if (countdown <= 1 && !isProcessing) {
+                    countdown = 3; // Сброс таймера
+                    await playRound(); // Играем раунд
+                } else {
+                    countdown--;
+                }
+                updateTimerUI();
+            }, 1000);
+        }
+
+        // Обновление текста таймера
+        function updateTimerUI() {
+            document.getElementById('timer').innerText = `Следующий бросок через: ${countdown} сек.`;
+        }
+
+        // Логика одного раунда игры
+        async function playRound() {
+            isProcessing = true;
+            document.getElementById('result').innerText = "Анализ вашего жеста...";
+            
+            // Получение предсказания от модели
+            const prediction = await model.predict(webcam.canvas);
+            
+            // Поиск класса с максимальной вероятностью
+            let maxProb = 0;
+            let playerChoice = 'пусто';
+            
+            for (let i = 0; i < prediction.length; i++) {
+                if (prediction[i].probability > maxProb) {
+                    maxProb = prediction[i].probability;
+                    // Приводим имя класса к нижнему регистру для надежного сравнения
+                    playerChoice = prediction[i].className.toLowerCase(); 
+                }
+            }
+
+            // Если модель не уверена или распознала "пусто" (нет руки)
+            if (playerChoice === 'пусто' || maxProb < 0.75) {
+                document.getElementById('player-gesture').innerText = gestureEmojis['пусто'];
+                document.getElementById('computer-gesture').innerText = gestureEmojis['пусто'];
+                document.getElementById('result').innerText = "Жест не распознан. Покажите руку в камеру!";
+                isProcessing = false;
+                return;
+            }
+
+            // Случайный выбор компьютера
+            const choices = ['камень', 'ножницы', 'бумага'];
+            const computerChoice = choices[Math.floor(Math.random() * choices.length)];
+
+            // Отображение выбранных жестов (эмодзи)
+            document.getElementById('player-gesture').innerText = gestureEmojis[playerChoice];
+            document.getElementById('computer-gesture').innerText = gestureEmojis[computerChoice];
+
+            // Определение победителя
+            let resultText = "";
+            let isWin = false;
+
+            if (playerChoice === computerChoice) {
+                resultText = "Ничья! 🤝";
+            } else if (
+                (playerChoice === 'камень' && computerChoice === 'ножницы') ||
+                (playerChoice === 'ножницы' && computerChoice === 'бумага') ||
+                (playerChoice === 'бумага' && computerChoice === 'камень')
+            ) {
+                resultText = "Вы победили! 🎉";
+                playerScore++;
+                isWin = true;
+            } else {
+                resultText = "Компьютер победил! 🤖";
+                computerScore++;
+            }
+
+            // Обновление интерфейса
+            document.getElementById('result').innerText = resultText;
+            document.getElementById('player-score').innerText = playerScore;
+            document.getElementById('computer-score').innerText = computerScore;
+
+            // Запуск анимации при победе игрока
+            if (isWin) {
+                const playerEmojiEl = document.getElementById('player-gesture');
+                // Удаляем класс, если он был, чтобы анимация могла запуститься снова
+                playerEmojiEl.classList.remove('win-effect'); 
+                // Триггерим reflow для перезапуска анимации
+                void playerEmojiEl.offsetWidth; 
+                playerEmojiEl.classList.add('win-effect');
+            }
+
+            isProcessing = false;
+        }
+
+        // Запуск приложения при загрузке страницы
+        window.onload = () => {
+            init();
+        };
+    </script>
+</body>
+</html>
